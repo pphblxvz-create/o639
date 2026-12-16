@@ -1,0 +1,102 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      T5_DEPS: /home/runner/t5jool-android
+      ANDROID_USER_HOME: /home/runner/.android
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download and Extract Project
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full unzip
+          mkdir -p /tmp/archive
+          gh release download --dir /tmp/archive --pattern "T5Jool.zip.*" --clobber
+          ls -lh /tmp/archive
+          cat /tmp/archive/T5Jool.zip.001 /tmp/archive/T5Jool.zip.002 /tmp/archive/T5Jool.zip.003 /tmp/archive/T5Jool.zip.004 > /tmp/T5Jool_full.zip
+          unzip -q -o /tmp/T5Jool_full.zip -d .
+          SETUP=$(find . -maxdepth 6 -path '*/tools/android/setup.sh' | head -n 1)
+          echo "Found setup: $SETUP"
+          test -n "$SETUP"
+          if [ "$SETUP" != "./tools/android/setup.sh" ]; then
+            ROOT=$(dirname "$(dirname "$(dirname "$SETUP")")")
+            shopt -s dotglob
+            mv "$ROOT"/* .
+          fi
+          ls -la
+          test -f tools/android/setup.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cache debug keystore
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.android/debug.keystore
+          key: t5-debug-keystore-v1
+
+      - name: Restore dependencies
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.T5_DEPS }}
+          key: t5deps-full-v1-${{ hashFiles('tools/android/setup.sh', 'tools/t5/build_android.sh', 'android/patches/dxvk-android.patch') }}
+          restore-keys: |
+            t5deps-setup-v1-${{ hashFiles('tools/android/setup.sh', 'tools/t5/build_android.sh', 'android/patches/dxvk-android.patch') }}
+
+      - name: Setup dependencies
+        run: bash tools/android/setup.sh
+
+      - name: Save setup cache
+        if: steps.deps.outputs.cache-matched-key == ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.T5_DEPS }}
+          key: t5deps-setup-v1-${{ hashFiles('tools/android/setup.sh', 'tools/t5/build_android.sh', 'android/patches/dxvk-android.patch') }}
+
+      - name: Build APK
+        run: bash tools/t5/build_android.sh
+
+      - name: Save full cache
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.T5_DEPS }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: T5Jool-apk
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: build-android/build-*/ninja.log
+          if-no-files-found: ignore
