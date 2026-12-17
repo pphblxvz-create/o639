@@ -20,13 +20,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq p7zip-full unzip
-          mkdir -p /tmp/archive
-          gh release download --dir /tmp/archive --pattern "T5Jool.zip.*" --clobber
-          cat /tmp/archive/T5Jool.zip.001 /tmp/archive/T5Jool.zip.002 /tmp/archive/T5Jool.zip.003 /tmp/archive/T5Jool.zip.004 > /tmp/T5Jool_full.zip
-          unzip -q -o /tmp/T5Jool_full.zip -d .
-          ls -la
-          test -f T5Jool/tools/android/setup.sh
+          sudo apt-get install -y -qq p7zip-full unzip meson ninja-build pkg-config glslang-tools python3 make
+          mkdir -p /tmp/archive /tmp/extract
+          gh release download --dir /tmp/archive --pattern "T5Jool.zip*"
+          cat /tmp/archive/T5Jool.zip* > /tmp/T5Jool_full.zip
+          unzip -q -o /tmp/T5Jool_full.zip -d /tmp/extract
+          SETUP=$(find /tmp/extract -path "*/tools/android/setup.sh" | head -n 1)
+          test -n "$SETUP"
+          rm -rf T5Jool
+          mv "${SETUP%/tools/android/setup.sh}" T5Jool
 
       - uses: actions/setup-java@v4
         with:
@@ -37,6 +39,20 @@ jobs:
         working-directory: T5Jool
         run: bash tools/android/setup.sh
 
+      - name: Fix Gradle files
+        working-directory: T5Jool
+        run: |
+          test -f android/app/build.gradle
+          echo "plugins { id 'com.android.application' version '8.7.3' apply false }" > android/build.gradle
+          touch android/settings.gradle
+          if ! grep -q pluginManagement android/settings.gradle; then
+            { echo "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }"
+              cat android/settings.gradle; } > /tmp/settings.gradle
+            cp /tmp/settings.gradle android/settings.gradle
+          fi
+          grep -q "include.*app" android/settings.gradle || echo "include ':app'" >> android/settings.gradle
+          grep -q dependencyResolutionManagement android/settings.gradle || echo "dependencyResolutionManagement { repositories { google(); mavenCentral() } }" >> android/settings.gradle
+
       - name: Build APK
         working-directory: T5Jool
         run: bash tools/t5/build_android.sh
@@ -45,5 +61,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: T5Jool-apk
-          path: '**/out/*.apk'
+          path: T5Jool/out/*.apk
           if-no-files-found: error
