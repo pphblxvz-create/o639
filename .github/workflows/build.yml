@@ -1,0 +1,49 @@
+name: Build T5Jool APK
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and Extract Project
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full unzip
+          mkdir -p /tmp/archive
+          gh release download --dir /tmp/archive --pattern "T5Jool.zip.*" --clobber
+          cat /tmp/archive/T5Jool.zip.001 /tmp/archive/T5Jool.zip.002 /tmp/archive/T5Jool.zip.003 /tmp/archive/T5Jool.zip.004 > /tmp/T5Jool_full.zip
+          unzip -q -o /tmp/T5Jool_full.zip -d .
+          ls -la
+          test -f T5Jool/tools/android/setup.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup dependencies
+        working-directory: T5Jool
+        run: bash tools/android/setup.sh
+
+      - name: Build APK
+        working-directory: T5Jool
+        run: bash tools/t5/build_android.sh
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: T5Jool-apk
+          path: '**/out/*.apk'
+          if-no-files-found: error
